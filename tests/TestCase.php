@@ -6,6 +6,7 @@ namespace Calevans\Gallery\Tests;
 
 use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\TestCase as BaseTestCase;
+use EICC\StaticForge\Core\EventManager;
 use EICC\Utils\Container;
 use EICC\Utils\Log;
 
@@ -13,6 +14,7 @@ class TestCase extends BaseTestCase
 {
     protected Container $container;
     protected Log&MockObject $logger;
+    protected EventManager $eventManager;
 
     protected function setUp(): void
     {
@@ -20,6 +22,8 @@ class TestCase extends BaseTestCase
         $this->container = new Container();
         $this->logger = $this->createMock(Log::class);
         $this->container->stuff('logger', $this->logger);
+        $this->eventManager = new EventManager();
+        $this->container->stuff(EventManager::class, $this->eventManager);
     }
 
     protected function setContainerVariable(string $key, mixed $value): void

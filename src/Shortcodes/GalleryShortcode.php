@@ -25,13 +25,22 @@ class GalleryShortcode extends BaseShortcode
     public function handle(array $attributes, string $content = ''): string
     {
         $path = $attributes['path'] ?? '';
-        if (empty($path)) {
+        // "/" would otherwise produce protocol-relative srcs (//host/...) that leave the site.
+        if (trim($path, '/') === '') {
             return '<div class="alert alert-danger">Gallery path not specified</div>';
+        }
+
+        if ($this->container === null) {
+            return '<div class="alert alert-danger">Gallery shortcode is not initialised</div>';
         }
 
         $sourceDir = $this->container->getVariable('SOURCE_DIR');
         if (!$sourceDir) {
              return '<div class="alert alert-danger">Source directory not configured</div>';
+        }
+
+        if (!$this->galleryService->isValidGalleryPath($path)) {
+            return '<div class="alert alert-danger">Invalid gallery path: ' . htmlspecialchars($path) . '</div>';
         }
 
         // Check if path exists relative to source root, if not, try assets/images/ (Legacy support)
@@ -51,17 +60,21 @@ class GalleryShortcode extends BaseShortcode
         }
 
         $id = $attributes['id'] ?? '';
-        if (empty($id)) {
-            if ($this->container && $this->container->has('logger')) {
+        // The id is written into HTML attributes, a jQuery selector and JS variable names, so only plain names are allowed.
+        if (preg_match('/^[A-Za-z][A-Za-z0-9_-]*$/', $id) !== 1) {
+            if ($this->container->has('logger')) {
                 $this->container->get('logger')->log('ERROR', 'Gallery shortcode missing required "id" attribute. Path: ' . $path);
             }
-            return '<div class="alert alert-danger">Gallery ID not specified</div>';
+            return '<div class="alert alert-danger">Gallery ID missing or invalid (use letters, digits, - and _)</div>';
         }
 
         // Parse options
         $rowHeight = isset($attributes['rowHeight']) ? (int)$attributes['rowHeight'] : 200;
         $margins = isset($attributes['margins']) ? (int)$attributes['margins'] : 10;
         $lastRow = $attributes['lastRow'] ?? 'nojustify';
+        if (!in_array($lastRow, ['justify', 'nojustify', 'left', 'center', 'right', 'hide'], true)) {
+            $lastRow = 'nojustify';
+        }
         $limit = isset($attributes['limit']) ? (int)$attributes['limit'] : 20;
 
         // Split images for pagination
@@ -69,7 +82,7 @@ class GalleryShortcode extends BaseShortcode
         $remainingImages = array_slice($images, $limit);
 
         // Use AssetManager to queue scripts and styles
-        if ($this->container && $this->container->has(AssetManager::class)) {
+        if ($this->container->has(AssetManager::class)) {
             $assetManager = $this->container->get(AssetManager::class);
 
             // Styles
@@ -107,7 +120,8 @@ class GalleryShortcode extends BaseShortcode
             $limitVarName = 'galleryLimit_' . str_replace('-', '_', $id);
 
             $html .= "\n<script>\n";
-            $html .= 'var ' . $jsVarName . ' = ' . json_encode($remainingImages) . ';' . "\n";
+            $jsonFlags = JSON_UNESCAPED_SLASHES | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT;
+            $html .= 'var ' . $jsVarName . ' = ' . json_encode($remainingImages, $jsonFlags) . ';' . "\n";
             $html .= 'var ' . $limitVarName . ' = ' . $limit . ';' . "\n";
             $html .= "</script>\n";
         }
@@ -119,11 +133,13 @@ class GalleryShortcode extends BaseShortcode
         $html .= '$gallery.justifiedGallery({' . "\n";
         $html .= 'rowHeight: ' . $rowHeight . ',' . "\n";
         $html .= 'margins: ' . $margins . ',' . "\n";
-        $html .= 'lastRow: "' . htmlspecialchars($lastRow) . '"' . "\n";
+        $html .= 'lastRow: "' . $lastRow . '"' . "\n";
         $html .= '}).on("jg.complete", function () {' . "\n";
         $html .= '$(this).magnificPopup({' . "\n";
         $html .= 'delegate: "a",' . "\n";
         $html .= 'type: "image",' . "\n";
+        // Magnific inserts the caption with .html(); escape it so a file name can't become markup.
+        $html .= 'image: { titleSrc: function (item) { return $("<div>").text(item.el.attr("title") || "").html(); } },' . "\n";
         $html .= 'gallery: {' . "\n";
         $html .= 'enabled: true' . "\n";
         $html .= '}' . "\n";
@@ -135,11 +151,10 @@ class GalleryShortcode extends BaseShortcode
              $html .= 'var images = ' . $jsVarName . ';' . "\n";
              $html .= 'var limit = ' . $limitVarName . ';' . "\n";
              $html .= 'var nextBatch = images.splice(0, limit);' . "\n";
-             $html .= 'var html = "";' . "\n";
              $html .= '$.each(nextBatch, function(index, image) {' . "\n";
-             $html .= 'html += \'<a href="\' + image.src + \'" title="\' + image.title + \'"><img src="\' + image.thumb + \'" alt="\' + image.alt + \'" /></a>\';' . "\n";
+             $html .= '$gallery.append($("<a>").attr({href: image.src, title: image.title})'
+                 . '.append($("<img>").attr({src: image.thumb, alt: image.alt})));' . "\n";
              $html .= '});' . "\n";
-             $html .= '$gallery.append(html);' . "\n";
              $html .= '$gallery.justifiedGallery("norewind");' . "\n";
              $html .= 'if (images.length === 0) {' . "\n";
              $html .= '$(this).hide();' . "\n";
